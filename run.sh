@@ -42,13 +42,31 @@ fi
 gpu=${VICTORY_GPU:-}
 if [ "$gpu" = nvidia ]; then driver=$VICTORY_UM_LAYER/libvictory_um.so; else driver=$VK_DRIVER_FILES; fi
 if [ ! -f "$exe" ] || [ ! -f "$driver" ]; then echo "not built yet: run $root/setup.sh"; exit 1; fi
-for dev in /sys/bus/pci/devices/*; do
-  if [ "$(cat "$dev/vendor")" = 0x1002 ] && [[ $(cat "$dev/class") = 0x03* ]]; then
-    echo on | sudo -n tee "$dev/power/control" >/dev/null 2>&1
-  fi
-done
+if [ "$gpu" = amd ]; then
+  for dev in /sys/bus/pci/devices/*; do
+    if [ "$(cat "$dev/vendor")" = 0x1002 ] && [[ $(cat "$dev/class") = 0x03* ]]; then
+      echo on | sudo -n tee "$dev/power/control" >/dev/null 2>&1
+    fi
+  done
+fi
 for k in $(env | grep -o '^VICTORY_[A-Z0-9_]*'); do unset "$k"; done
 export VICTORY_BVH_BUILDER=1 VICTORY_BVH_IN_PLACE=1
+# NVIDIA card under 11 GB: the 12 GB card in nvidia/README.md held ~8.6 GB in the
+# world. Ray tracing structures and the full memory budget are the two things that
+# can be given up without a code change (VICTORY_BVH_BUILDER=0 measured 16.1-18.5 fps
+# against 13.6-15.1 with it on, RTX 4070). Starting values, NOT measured on 8 GB:
+# tune with VICTORY_UM_LOG=1 / VICTORY_UM_RESIDENCY_LOG=10000. run.conf and
+# NAME=value arguments override this; VICTORY_PROFILE=off skips it.
+profile_note=
+if [ "$gpu" = nvidia ]; then
+  want=$(grep -E '^[[:space:]]*(export[[:space:]]+)?VICTORY_PROFILE=' "$root/run.conf" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' ")
+  for kv in "$@"; do case "$kv" in VICTORY_PROFILE=*) want=${kv#*=};; esac; done
+  vram=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc 0-9)
+  if [ "${want:-auto}" != off ] && [ -n "$vram" ] && [ "$vram" -lt 11000 ]; then
+    export VICTORY_BVH_BUILDER=0 VICTORY_BVH_IN_PLACE=0 VICTORY_VRAM_BUDGET_MB=6656
+    profile_note="8 GB profile ($vram MiB card): ray tracing off, memory budget 6656 MB (VICTORY_PROFILE=off to skip; run.conf overrides)"
+  fi
+fi
 # NVIDIA: the layer gives the descriptor heap's embedded samplers the same
 # places every run, so the driver's cache keeps pipelines with static samplers
 # (nvidia/README.md; VICTORY_UM_SAMPLER_PLACES= empty: not).
@@ -65,7 +83,7 @@ if [ -f "$root/deps/fsr4/amd_fidelityfx_upscaler_dx12.dll" ]; then
 fi
 export DISABLE_LSFGVK=1
 unset MLFG_UPGRADE FSR_FG_WATERMARK || true
-export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
+[ "$gpu" = amd ] && export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
 if [ "${MUTE:-0}" = 1 ]; then source "$root/tools/mute.sh"; mute; fi
 # Re-apply user overrides from run.conf (so VICTORY_* settings in run.conf stick),
 # then apply explicit CLI VAR=value arguments on top.
@@ -93,7 +111,7 @@ if pgrep -f 'victory\.exe (run|warm)' >/dev/null; then
   exit 1
 fi
 avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
-kept=$(sudo -n cat /sys/kernel/debug/ttm/page_pool 2>/dev/null | awk '/^total/{for(i=1;i<NF;i++) if($(i+1)=="of"){print int($i/256); exit}}')
+kept=; [ "$gpu" = amd ] && kept=$(sudo -n cat /sys/kernel/debug/ttm/page_pool 2>/dev/null | awk '/^total/{for(i=1;i<NF;i++) if($(i+1)=="of"){print int($i/256); exit}}')
 avail=$((avail+${kept:-0}))
 cap=$((avail-${KEEP_FREE:-8192}))
 if (( cap < 2048 )); then
@@ -107,6 +125,7 @@ if [ ! -f /proc/self/fd/1 ] || { [ "$mode" = play ] && [ -n "${AUTO_ENTER:-}" ] 
   exec > >(tee "$log") 2>&1
 fi
 echo "Runtime: ${PROTON_DIR:-$WINE_BIN} | Binary: $exe"
+[ -n "$profile_note" ] && echo "profile: $profile_note"
 # What the machine lacks, in short (run.sh doctor: everything); it does not
 # stop the run.
 if [ "$mode" = play ]; then

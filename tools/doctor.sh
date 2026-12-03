@@ -61,7 +61,17 @@ else
         *) say WARN "card $n: $name" "compute $cap: not tested";;
       esac
       mib=${mem%% *}
-      [ "${mib:-0}" -lt 11000 ] 2>/dev/null && say FAIL "card $n memory" "$mem: needs 12 GB; in the world the card holds ~8.6 GB (~3 GB title memory, 1.5 GB texture pool, render targets, ray tracing structures); 8 GB cards do not get to the world"
+      vram_mib=${mib:-0}
+      if [ "$vram_mib" -lt 11000 ] 2>/dev/null; then
+        # Not a hard limit: nothing in the code refuses a small card. The 12 GB
+        # figure is what a 12 GB card was seen to hold in the world (~8.6 GB:
+        # ~3.7 GB title memory in card pools, 1.5 GB texture pool, render
+        # targets, ray tracing structures). run.sh's 8 GB profile (below) takes
+        # the ray tracing structures out and caps the budget; with Resizable BAR
+        # off the title memory is not in card pools at all. NOT yet measured on
+        # a card of this size: say so, do not claim it fits.
+        say WARN "card $n memory" "$mem: under the 12 GB this was tested on; run.sh applies its 8 GB profile (ray tracing off, memory budget capped; VICTORY_PROFILE=off to leave it). Whether the world fits is not measured: watch VICTORY_UM_LOG=1"
+      fi
     done < <(nvidia-smi --query-gpu=name,compute_cap,memory.total --format=csv,noheader 2>/dev/null)
     [ "$n" -gt 1 ] && say WARN "cards" "$n NVIDIA cards: Vulkan picks the first that has everything (see the probe below); untested"
     bar=$(nvidia-smi -q -d MEMORY 2>/dev/null | awk '/BAR1 Memory Usage/{f=1} f && /Total/{print $3; exit}')
@@ -69,7 +79,10 @@ else
     if [ -z "$bar" ]; then
       say WARN "Resizable BAR" "BAR1 size not read"
     elif [ "$bar" -le 256 ]; then
-      say FAIL "Resizable BAR" "off (BAR1 ${bar} MiB): turn on Above 4G Decoding and Resizable BAR in the firmware"
+      # Optional: um.rs falls back to title memory in RAM, which the card reads
+      # over PCIe (the layer's own message: "resizable BAR off; title memory
+      # stays in RAM"). It also keeps ~3.7 GB of title memory out of the VRAM.
+      say WARN "Resizable BAR" "off (BAR1 ${bar} MiB): works; title memory stays in RAM and the card reads it over PCIe. Turning it on in the firmware (Above 4G Decoding, Re-Size BAR) puts part of it on the card, at the cost of that much VRAM"
     elif [ -n "$fb" ] && [ "$bar" -lt "$fb" ]; then
       say WARN "Resizable BAR" "BAR1 ${bar} MiB, less than the card's ${fb} MiB"
     else
@@ -161,7 +174,9 @@ case "${XDG_CURRENT_DESKTOP:-}" in
   "") say WARN "desktop" "not known (XDG_CURRENT_DESKTOP unset)";;
   *) say PASS "desktop" "$desk";;
 esac
-[ "${XDG_SESSION_TYPE:-}" = wayland ] && say WARN "session" "Wayland: tested under X11 (Xwayland untested)"
+if [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+  say WARN "session" "Wayland${HYPRLAND_INSTANCE_SIGNATURE:+ (Hyprland)}: tested under X11, so the game runs through Xwayland, untested; if Enter never reaches the account screen use AUTO_ENTER=1, and VICTORY_FULLSCREEN=1 if the window misbehaves"
+fi
 
 [ $fails -gt 0 ] && { [ $brief = 0 ] && echo "$fails FAIL: see above"; exit 1; }
 exit 0

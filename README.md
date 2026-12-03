@@ -60,12 +60,16 @@ PASS, WARN or FAIL with why; `play` prints its warnings in short.
   RTX 3090). Avoid 620.70.x, untested here, which can freeze the desktop on
   failed GPU mappings:
   [NVIDIA PR #1542](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1542).
-- Resizable BAR on (BIOS: Above 4G Decoding and Re-Size BAR).
-- At least 12 GB of VRAM. Cards with 8 GB do not get to the world (reported):
-  in the world the card holds ~8.6 GB here (RTX 4070 12 GB, driver budget
-  ~10 GB): ~3 GB of title memory, the 1.5 GB texture pool, render targets,
-  the ray tracing structures and vkd3d-proton's own. `run.sh doctor` fails
-  below ~11 GB.
+- Resizable BAR is optional. Off, title memory stays in RAM and the card reads
+  it over PCIe (the layer says so at start); on, part of it lives on the card
+  and costs that much VRAM.
+- 12 GB of VRAM is what this was tested on; in the world the card holds ~8.6 GB
+  there (~3.7 GB title memory in card pools, the 1.5 GB texture pool, render
+  targets, the ray tracing structures and vkd3d-proton's own). Cards under
+  11 GB get an 8 GB profile from `run.sh` (ray tracing off, memory budget
+  6656 MB; `VICTORY_PROFILE=off` skips it). **Whether the world fits in 8 GB
+  has not been measured**; an earlier report says 8 GB cards did not get to
+  the world. See [NVIDIA-8GB.md](NVIDIA-8GB.md) for how to test it.
 - To build: LLVM 19 or newer (clang-cl, lld-link, llvm-lib; versioned names
   such as `clang-cl-20` are found), the MinGW toolchain with widl, Rust
   (rustup), glslang, meson's needs; `setup.sh` names what is missing with the
