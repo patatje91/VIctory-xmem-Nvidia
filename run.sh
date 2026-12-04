@@ -131,7 +131,9 @@ cd "$root"
 case "$mode" in
   shaders) args=(shaders "$(win "$GAME/shaders.rpf")");;
   warm) args=(warm --used); if [ "${WARM_AGAIN:-0}" = 1 ]; then args+=(--again); fi
-    if [ -n "${WARM_LIMIT:-}" ]; then args+=(--limit "$WARM_LIMIT"); fi;;
+    if [ -n "${WARM_LIMIT:-}" ]; then args+=(--limit "$WARM_LIMIT"); fi
+    # The warm command accepts --jobs; expose it as WARM_JOBS in run.conf/CLI.
+    if [ -n "${WARM_JOBS:-}" ]; then args+=(--jobs "$WARM_JOBS"); fi;;
   play) args=(run "$(win "$GAME/game_scarlett_master.exe")" --execute --console "${CONSOLE:-series-x}");;
 esac
 exec systemd-run --user --scope --collect -q --unit "um-$mode-$$" -p "MemoryMax=${cap}M" -p MemorySwapMax=2G -- \
