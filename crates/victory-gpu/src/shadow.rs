@@ -1756,8 +1756,15 @@ fn reserve_card<T>(
     most: u64,
     make: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    if used.fetch_add(len, Ordering::Relaxed) + len > most {
-        used.fetch_sub(len, Ordering::Relaxed);
+    // Reserve atomically only if the new total fits. A fetch_add followed
+    // by rollback briefly lets concurrent callers push the counter over the
+    // limit, making otherwise valid reservations fail while they race.
+    if used
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(len).filter(|next| *next <= most)
+        })
+        .is_err()
+    {
         return None;
     }
     let made = make();
@@ -1784,6 +1791,30 @@ mod card_reserve_tests {
         used.fetch_sub(60, Ordering::Relaxed);
         assert_eq!(reserve_card(&used, 100, most, || Some(())), Some(()));
         assert_eq!(used.load(Ordering::Relaxed), 100);
+    }
+
+    #[test]
+    fn concurrent_reservations_never_exceed_the_limit() {
+        let used = AtomicU64::new(0);
+        let successes = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    if reserve_card(&used, 64, 100, || Some(())).is_some() {
+                        successes.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        assert_eq!(successes.load(Ordering::Relaxed), 1);
+        assert_eq!(used.load(Ordering::Relaxed), 64);
+    }
+
+    #[test]
+    fn reservation_rejects_integer_overflow() {
+        let used = AtomicU64::new(u64::MAX - 10);
+        assert_eq!(reserve_card(&used, 20, u64::MAX, || Some(())), None);
+        assert_eq!(used.load(Ordering::Relaxed), u64::MAX - 10);
     }
 }
 
